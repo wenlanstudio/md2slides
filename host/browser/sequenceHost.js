@@ -52,6 +52,31 @@ const waitForSvg = async container => {
   return null
 }
 
+// hand 主题的抖线走未加种子的 Math.random（vendored 库内两处调用）：同源码两次
+// 渲染像素不同，e2e 的像素基线闸门（1% 阈值）因此掷骰子——2026-11-29 在
+// diagram-more 第 10 页连滚三次 >1% 抓个正着。渲染窗口内换成按源码内容定种的
+// PRNG（mulberry32）：同源码同抖线，像素基线从此确定；窗口结束恢复原生，
+// 不污染页面全局。diagramPass 逐块 await 渲染，窗口不会并发重叠。
+const fnv1a = text => {
+  let hash = 2166136261
+  for (let i = 0; i < text.length; i++) {
+    hash ^= text.charCodeAt(i)
+    hash = Math.imul(hash, 16777619)
+  }
+  return hash >>> 0
+}
+
+const seededRandom = seed => {
+  let s = seed >>> 0
+  return () => {
+    s = (s + 0x6d2b79f5) >>> 0
+    let t = s
+    t = Math.imul(t ^ (t >>> 15), t | 1)
+    t ^= t + Math.imul(t ^ (t >>> 7), t | 61)
+    return ((t ^ (t >>> 14)) >>> 0) / 4294967296
+  }
+}
+
 /**
  * @param {{type: string, source: string}} block
  * @param {object} [opts]
@@ -74,8 +99,12 @@ const renderSequence = async (block, opts = {}) => {
   host.style.cssText = "position:absolute;left:-99999px;top:0;"
   document.body.appendChild(host)
 
+  const nativeRandom = Math.random
   try {
     injectFontFace()
+    // 定种窗口盖住 drawSVG 的异步主题回调（字体就绪后内部才落 SVG、抖线随机数
+    // 那时才触发），直到 waitForSvg 确认 SVG 已在 DOM 为止。
+    Math.random = seededRandom(fnv1a(text))
     // 编辑器对 sequence 只传主题（render.ts:320-322），deck 同款；hand 是文览的缺省。
     diagram.drawSVG(host, { theme: opts.theme ?? "hand" })
     const svg = await waitForSvg(host)
@@ -92,6 +121,7 @@ const renderSequence = async (block, opts = {}) => {
 
     return { dataUrl, width: box?.width ?? size?.width, height: box?.height ?? size?.height }
   } finally {
+    Math.random = nativeRandom
     host.remove()
   }
 }

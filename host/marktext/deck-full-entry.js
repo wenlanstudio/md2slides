@@ -527,7 +527,7 @@ const buildHtml = async (msg, started) => {
     await document.fonts.ready
   } catch {}
 
-  const { mode, browse, startIndex, view, stepLines } = msg.runOpts ?? {}
+  const { mode, browse, startIndex, view, stepLines, liveCharts } = msg.runOpts ?? {}
   const result = await deckCore.run({
     slideWidth: sw,
     slideHeight: sh,
@@ -537,6 +537,9 @@ const buildHtml = async (msg, started) => {
       post({ type: "md2s:change", index, total, step, steps, mode: m, quizKeys: currentPageQuizKeys() }),
     mode,
     browse,
+    // skipBuild 分支没有图表预通行（作者编排的 DOM 里没有围栏），传了也是 no-op，
+    // 仅为与 md 分支的 runOpts 契约一致、避免悬空解构。
+    liveCharts,
     stepLines,
     onOpenExternal: url => post({ type: "md2s:link-open", url }),
     startIndex,
@@ -623,7 +626,7 @@ const doBuild = async msg => {
     // 缺图必须赶在分页前换成占位（坏图 0 宽 vs 占位有真实几何，量晚了页就错）。
     await waitForDeckImages()
 
-    const { mode, browse, startIndex, view, stepLines } = msg.runOpts ?? {}
+    const { mode, browse, startIndex, view, stepLines, liveCharts } = msg.runOpts ?? {}
     const result = await deckCore.run({
       slideWidth: deck.slideWidth,
       slideHeight: deck.slideHeight,
@@ -649,6 +652,9 @@ const doBuild = async msg => {
       },
       mode,
       browse,
+      // 2026-11-29 拍板「放映时 echarts 是动态的」：映/览两叶传 true，deck 挂活实例
+      // （翻到该页才 init，翻走 dispose；导出走 exportImages 的冻帧契约）。
+      liveCharts,
       stepLines,
       onOpenExternal: url => post({ type: "md2s:link-open", url }),
       startIndex,

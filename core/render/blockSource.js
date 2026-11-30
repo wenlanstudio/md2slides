@@ -83,6 +83,95 @@ function skipString(src, start) {
 /** 无引号属性名能用的字符段。 */
 const IDENTIFIER = /^[A-Z_$][\w$]*/i
 
+/**
+ * 把单引号 JS 字符串字面量（含外层引号）改写成同一取值的 JSON 双引号字面量。
+ * JS 允许 JSON 不收的转义（`\'`、`\v`、`\xHH`、`\u{...}`、反斜杠随缘续字），
+ * 所以先把串解码成实际取值，再交给 `JSON.stringify` 重编码——引号、反斜杠、
+ * 控制字符一并收拾。解不动的转义原样退回，让块照旧死在 `JSON.parse` 上，
+ * 而不是悄悄改掉块的含义。
+ */
+/** JSON 本来就认识的转义，键是 JS 写在 `\` 后面的那个字母。 */
+const SIMPLE_ESCAPES = {
+  n: "\n",
+  t: "\t",
+  r: "\r",
+  b: "\b",
+  f: "\f",
+  v: "\v",
+  0: "\0",
+}
+
+function jsonFromSingleQuoted(run) {
+    let value = ""
+    // 外层引号是 run[0] 和 run[run.length - 1]；在它们之间走。
+    let i = 1
+    while (i < run.length - 1) {
+        const ch = run[i]
+
+        if (ch !== "\\") {
+            value += ch
+            i++
+            continue
+        }
+
+        const next = run[i + 1]
+        if (next === undefined)
+            return run
+
+        if (next in SIMPLE_ESCAPES) {
+            value += SIMPLE_ESCAPES[next]
+            i += 2
+            continue
+        }
+
+        switch (next) {
+            case "x": {
+                const hex = run.slice(i + 2, i + 4)
+                if (!/^[0-9a-f]{2}$/i.test(hex))
+                    return run
+                value += String.fromCharCode(Number.parseInt(hex, 16))
+                i += 4
+                break
+            }
+
+            case "u": {
+                if (run[i + 2] === "{") {
+                    const end = run.indexOf("}", i + 3)
+                    const hex = end === -1 ? "" : run.slice(i + 3, end)
+                    if (!/^[0-9a-f]+$/i.test(hex))
+                        return run
+                    const codePoint = Number.parseInt(hex, 16)
+                    if (codePoint > 0x10ffff)
+                        return run
+                    value += String.fromCodePoint(codePoint)
+                    i = end + 1
+                }
+                else {
+                    const hex = run.slice(i + 2, i + 6)
+                    if (!/^[0-9a-f]{4}$/i.test(hex))
+                        return run
+                    value += String.fromCharCode(Number.parseInt(hex, 16))
+                    i += 6
+                }
+                break
+            }
+
+            case "\n":
+            case "\r":
+                // 反斜杠接真换行 = 续行，把跨行拼起来。
+                i += next === "\r" && run[i + 2] === "\n" ? 3 : 2
+                break
+
+            default:
+                // `\'`、`\"`、`\\` 以及一切恒等转义，留转义的那个字符本身。
+                value += next
+                i += 2
+        }
+    }
+
+    return JSON.stringify(value)
+}
+
 /** 扫描所在的容器栈，逗号才知道自己在分隔键还是值。 */
 function trackStructure(ch, state, out) {
     switch (ch) {
@@ -126,7 +215,8 @@ function trackStructure(ch, state, out) {
 }
 
 /**
- * 把 JS 对象字面量里合法而 JSON 不收的写法改写成 JSON：注释、尾逗号、无引号键。
+ * 把 JS 对象字面量里合法而 JSON 不收的写法改写成 JSON：注释、尾逗号、无引号键、
+ * 单引号字符串。
  */
 function relaxJson(src) {
     const out = []
@@ -138,7 +228,7 @@ function relaxJson(src) {
 
         if (ch === '"' || ch === "'") {
             const end = skipString(src, i)
-            out.push(src.slice(i, end))
+            out.push(ch === '"' ? src.slice(i, end) : jsonFromSingleQuoted(src.slice(i, end)))
             i = end
             state.comma = -1
             continue

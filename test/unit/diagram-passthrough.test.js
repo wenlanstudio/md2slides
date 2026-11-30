@@ -25,6 +25,7 @@ const {
 const { slideDisplay } = require("../../core/render/diagram")
 const { parseDiagramBlock, parseJsonBlock, pixelSize } = require("../../core/render/blockSource")
 const { embedUrl, pngSize, sourcePath, localUrl } = require("../../host/browser/drawioHost")
+const { parseOption } = require("../../host/browser/echartsHost")
 const { DIAGRAM_LIBS, LIB_KEY_OF_LANG } = require("../../host/browser/libAssets")
 
 test("DIAGRAM_TYPES 补齐编辑器已支持的七类（含别名）", () => {
@@ -58,8 +59,8 @@ test("围栏识别：chartjs 别名命中 chart、vega-lite 带连字符照认",
 })
 
 test("块配置头：@width/@height 拎出、赋值前缀剥掉、尾逗号容忍", () => {
-  // 与编辑器同规格：注释/尾逗号/无引号键容忍；字符串要双引号（编辑器的
-  // relaxJson 原样保留引号串，单引号 JSON.parse 必挂——deck 不偷偷放宽）。
+  // 与编辑器同规格：注释/尾逗号/无引号键/单引号串容忍（编辑器 relaxJson
+  // 重写单引号串，deck 照抄同一刀，两边不许有方言差）。
   const source = [
     "// ==BlockCodeConfig==",
     "// @width 560px",
@@ -68,8 +69,8 @@ test("块配置头：@width/@height 拎出、赋值前缀剥掉、尾逗号容�
     "// ==/BlockCodeConfig==",
     "",
     "config = {",
-    '  type: "bar",',
-    "  data: { labels: [\"一\", \"二\"], datasets: [{ data: [1, 2,] }] },",
+    "  type: 'bar',",
+    "  data: { labels: ['一', '二'], datasets: [{ data: [1, 2,] }] },",
     "}",
   ].join("\n")
 
@@ -78,9 +79,75 @@ test("块配置头：@width/@height 拎出、赋值前缀剥掉、尾逗号容�
   assert.equal(options.height, "300px")
   assert.equal(options.backgroundcolor, "transparent")
   assert.equal(value.type, "bar")
+  assert.deepEqual(value.data.labels, ["一", "二"])
   assert.deepEqual(value.data.datasets[0].data, [1, 2])
   assert.equal(pixelSize(options.width), 560)
   assert.equal(pixelSize(options.height), 300)
+})
+
+test("单引号串：值、键、内嵌双引号、撇号转义、JS 转义族都读得动", () => {
+  const { value } = parseJsonBlock(
+    [
+      "option = {",
+      "  'title': { text: 'say \"hi\"' },",
+      "  name: 'Tom\\'s 销量',",
+      "  code: 'a\\tb\\u4e2d\\x41',",
+      "}",
+    ].join("\n"),
+  )
+  assert.deepEqual(value.title, { text: 'say "hi"' })
+  assert.equal(value.name, "Tom's 销量")
+  assert.equal(value.code, "a\tb中A")
+})
+
+test("单引号串里解不动的转义照旧拒收，不悄悄改义", () => {
+  assert.throws(() => parseJsonBlock("option = { text: 'bad \\xZZ escape' }"), SyntaxError)
+  assert.throws(() => parseJsonBlock("option = { text: 'unterminated }"), SyntaxError)
+})
+
+test("echarts parseOption 与编辑器同方言：官方示例的 var option + 单引号原样可读", () => {
+  // ECharts 官网入门示例的原样围栏体：2026-11-28 真机抓出 deck 侧 JSON.parse
+  // 挂在赋值前缀（Unexpected token 'var'）而文视图能画——同读取器后不再漂移。
+  const source = [
+    "var option = {",
+    "  title: { text: 'ECharts 入门示例' },",
+    "  tooltip: {},",
+    "  legend: { data: ['销量'] },",
+    "  xAxis: { data: ['衬衫', '羊毛衫', '雪纺衫', '裤子', '高跟鞋', '袜子'] },",
+    "  yAxis: {},",
+    "  series: [{ name: '销量', type: 'bar', data: [5, 20, 36, 10, 10, 20] }]",
+    "}",
+  ].join("\n")
+
+  const option = parseOption(source)
+  assert.equal(option.title.text, "ECharts 入门示例")
+  assert.deepEqual(option.legend.data, ["销量"])
+  assert.deepEqual(option.series[0].data, [5, 20, 36, 10, 10, 20])
+})
+
+test("echarts parseOption 同样吃块配置头、注释与尾逗号", () => {
+  const option = parseOption(
+    [
+      "// ==BlockCodeConfig==",
+      "// @height 300px",
+      "// ==/BlockCodeConfig==",
+      "",
+      "// 内置变量：myChart",
+      "option = {",
+      "  series: [{",
+      "    type: 'pie',",
+      "    data: [{ value: 1548, name: 'Search' },],",
+      "  }],",
+      "}",
+    ].join("\n"),
+  )
+  assert.deepEqual(option.series[0].data[0], { value: 1548, name: "Search" })
+})
+
+test("echarts parseOption 拒收真正的坏配置，报错带首因", () => {
+  assert.throws(() => parseOption(""), /是空的/)
+  assert.throws(() => parseOption("option = { text: 'bad \\xZZ' }"), /解析失败/)
+  assert.throws(() => parseOption("X:1\nK:C"), /解析失败/)
 })
 
 test("块配置头没收尾标记时在第一行真代码处结束", () => {

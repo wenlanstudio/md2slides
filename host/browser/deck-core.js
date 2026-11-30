@@ -17,8 +17,19 @@
 const { splitOverflow, CONT_CSS, OVERFLOW_CSS } = require("../../core/paginate/overflow")
 const { TOC_CSS } = require("../../core/paginate/toc")
 const { highlightCode } = require("../../core/render/highlight")
-const { renderDiagrams, assertDiagramsRendered } = require("../../core/render/diagramHost")
-const { renderDiagram: pageRenderDiagram, BROWSER_TYPES } = require("./index")
+const { renderDiagrams, assertDiagramsRendered, chartBlocksOf } = require("../../core/render/diagramHost")
+const { normalizeRawSvg } = require("../../core/render/rawSvg")
+const { renderDiagram: pageRenderDiagram, BROWSER_TYPES, slideFill } = require("./index")
+const {
+  mountLiveEcharts,
+  activateLiveEcharts,
+  deactivateLiveEcharts,
+  resetLiveEcharts,
+  disposeAllLiveEcharts,
+  freezeLiveEcharts,
+  unfreezeLiveEcharts,
+  liveEchartsIn,
+} = require("./echartsHost")
 const { sectionsOf } = require("../../core/section")
 const { createDeckPlayer } = require("../../kit/player")
 const { layoutShortBlocks, SHORT_CSS } = require("../../kit/shortCode")
@@ -101,6 +112,31 @@ let lightbox = null
 let linkbox = null
 
 /**
+ * 活 echarts 预挂：`opts.liveCharts`（2026-11-29 拍板「放映时 echarts 是动态的」）
+ * 时把 echarts 块换成同尺寸占位容器（分页测量契约不破），真实例翻到该页才建
+ * （见 echartsHost 活实例段）。先于 renderDiagrams——容器替换掉 pre 后，
+ * chartBlocksOf 自然不再见到这些块，闸门无需特判。
+ */
+const mountLiveEchartBlocks = doc => {
+  const blocks = chartBlocksOf(doc?.body ?? doc).filter(b => b.type === "echarts")
+  resetLiveEcharts()
+  for (const block of blocks) mountLiveEcharts(block)
+  return blocks.length
+}
+
+/** 按当前页同步活实例：翻到 init（动画随页播），翻走 dispose（display:none 页不能留画布）。 */
+const syncLiveEcharts = activeIndex => {
+  const sections = sectionsOf(document)
+  sections.forEach((sec, i) => {
+    const active = i === activeIndex - 1
+    for (const el of liveEchartsIn(sec)) {
+      if (active) activateLiveEcharts(el, { background: slideFill() })
+      else deactivateLiveEcharts(el)
+    }
+  })
+}
+
+/**
  * 图表预通行：mermaid / echarts 是浏览器运行时，svg 栅格要 canvas，
  * 页面侧用 host/browser 的真渲染器画。
  *
@@ -113,10 +149,12 @@ let linkbox = null
  *        graphviz/plantuml 经 postMessage 托外壳离屏出图）。返回 {dataUrl} 或抛错；
  *        只接 BROWSER_TYPES 之外的类型，浏览器类型仍走页面渲染器。传了它，本遍
  *        处理全部图表类型；不传（Typora 形态）行为与旧版逐字节一致：only=BROWSER_TYPES。
- * @returns {Promise<{rendered: number, types: string[]}>}
+ * @param {boolean} [opts.liveCharts] echarts 挂活实例（映/览两叶传 true）。
+ * @returns {Promise<{rendered: number, types: string[], live: number}>}
  */
 const diagramPass = async (opts = {}) => {
   const host = typeof opts.renderDiagramHost === "function" ? opts.renderDiagramHost : null
+  const live = opts.liveCharts ? mountLiveEchartBlocks(document) : 0
   const result = await renderDiagrams(document, {
     renderDiagram: block =>
       host && !BROWSER_TYPES.includes(block.type) ? host(block) : pageRenderDiagram(block),
@@ -124,7 +162,7 @@ const diagramPass = async (opts = {}) => {
     ...(opts.onProgress ? { onProgress: opts.onProgress } : {}),
   })
   assertDiagramsRendered(document)
-  return result
+  return { ...result, live }
 }
 
 /**
@@ -163,7 +201,14 @@ const run = async (opts = {}) => {
   // md2s:warn，放映态也看得见哪里装不下。skipBuild（HTML 放映稿）不分页，恒空。
   const diags = []
   // 图表预通行先行：浏览器类型图先画完（外加宿主托渲染的类型），再谈测量。
-  const diagram = skipBuild ? { rendered: 0 } : await diagramPass(opts)
+  // 裸 `<svg>`（HTML 块原样透传）的尺寸规范化赶在它与分页之前——无尺寸 svg 会
+  // 撑满 1920 画布把页撑爆（muya 的文/栏/页早已钉尺寸，deck 侧同策略补齐）。
+  // skipBuild 的作者编排 DOM 不碰。
+  let diagram = { rendered: 0 }
+  if (!skipBuild) {
+    normalizeRawSvg(document)
+    diagram = await diagramPass(opts)
+  }
   if (!skipBuild) {
     const paginateOpts = {
       slideWidth: opts.slideWidth,
@@ -190,9 +235,14 @@ const run = async (opts = {}) => {
   // 原地重建（deck-full 的防抖 rebuild 会重调 run）：先拆旧播放器，键盘/触屏监听
   // 不许累积。首次运行为 null，Typora 形态不受影响。
   player?.destroy?.()
+  // 旧活实例的画布随旧 DOM 一起作废，显式 dispose 免泄漏；注册表随后在
+  // mountLiveEchartBlocks 里 reset（不传 liveCharts 的 run 不重挂，也顺手清掉）。
+  if (opts.liveCharts) disposeAllLiveEcharts()
   if (opts.view === "list") {
     // 列表态：物理分页照常（真页 + 真主题），无播放器、无翻页步进。
     player = null
+    // 列表态全部页同时可见：活图表全部上电（不是 display:none，量得到尺寸）。
+    if (opts.liveCharts) for (const el of liveEchartsIn(document)) activateLiveEcharts(el, { background: slideFill() })
     lightbox = lightbox ?? mountLightbox(document, {
       maxScale: 12,
       // 关闭浮窗后把焦点还给播放器容器（createDeckPlayer 会给 root 挂 tabindex="-1"）。
@@ -212,10 +262,16 @@ const run = async (opts = {}) => {
     mode: opts.mode ?? "page",
     browse: opts.browse,
     stepLines: opts.stepLines,
-    onChange: opts.onChange,
+    onChange: payload => {
+      opts.onChange?.(payload)
+      // 活 echarts 跟页走：onChange 在 .md2s-current 切换后发出，按页上/下电。
+      if (opts.liveCharts) syncLiveEcharts(payload.index)
+    },
     startIndex: opts.startIndex ?? 1,
   })
   player = created
+  // 首页的活图表立即上电（onChange 只在翻页时发，初页要手动）。
+  if (opts.liveCharts) syncLiveEcharts(created.index)
   lightbox = lightbox ?? mountLightbox(document, {
     maxScale: 12,
     onClose: () => rootOf()?.focus?.(),
@@ -296,6 +352,9 @@ const ir = async (opts = {}) => {
   }
   // 播放器把非当前页设成 display:none：IR 量几何会全 0。导出前强制全可见，完事还原。
   const restore = showAllSlides()
+  // 活 echarts 冻帧成 IR 认识的等尺寸 img（媒体走 img.src → media.add，几何取
+  // rect）；IR 取完在 finally 里还原、重挂当前页——与 exportImages 同一契约。
+  freezeLiveEcharts()
   // exec 桥注入的运行按钮（▶，data-md2s-activatable）是 UI 不是内容；两栏活格的
   // 结果格（data-md2s-short-cell，kit/shortCode）同样——运行期注入的执行结果
   // 不是讲义内容，导出右栏留白（2026-11-26 定稿）。两者共用 skipSelector：
@@ -317,6 +376,9 @@ const ir = async (opts = {}) => {
     })
     ;({ issues, stats } = checkIr(document, result, { skipSelector: EXEC_UI }))
   } finally {
+    unfreezeLiveEcharts()
+    // 冻帧期间实例被 dispose；IR 场景所有页都强制可见，全部重挂。
+    for (const el of liveEchartsIn(document)) activateLiveEcharts(el, { background: slideFill() })
     restore()
   }
   return { ir: result, issues, stats, media: items }
@@ -352,6 +414,10 @@ const exportImages = async (opts = {}) => {
   document.head.appendChild(style)
   // 契约 v1 §4.1：逐页栅格也取静态终态，冻结宿主触发的动画。
   player?.freezeAnims?.()
+  // 活 echarts 冻帧（2026-11-29 拍板的导出契约）：canvas → 等尺寸 img——
+  // htmlToImage 对 canvas 的内联不可靠，换 img 是确定性的。注册表为空时全 no-op，
+  // 冻图管线（未开 liveCharts）零影响。
+  freezeLiveEcharts()
   const urls = []
   try {
     for (const sec of sections) {
@@ -366,6 +432,11 @@ const exportImages = async (opts = {}) => {
     }
   } finally {
     style.remove()
+    unfreezeLiveEcharts()
+    // 冻帧期间实例被 dispose 换成了 img；当前页重新上电（其余页本就下电态，
+    // 翻到时由 onChange 的 sync 重挂）。
+    const current = document.querySelector("section[data-slide].md2s-current")
+    if (current) for (const el of liveEchartsIn(current)) activateLiveEcharts(el, { background: slideFill() })
     player?.unfreezeAnims?.()
   }
   return urls

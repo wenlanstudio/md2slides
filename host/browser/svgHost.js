@@ -158,12 +158,11 @@ const renderSvg = async (block, opts = {}) => {
     )
   }
 
-  // 显示尺寸 = SVG 固有尺寸 × 栅格倍率，两者用同一个 scale。
-  // viewBox 只是作者的内部坐标系（如 `0 0 680 348`），不是图的显示宽度；SVG 上的
-  // width="100%" 是「铺满容器」的意图，栅格前必须覆盖成数值，但据此把 680 直接
-  // 写进 <img width> 就会让图在 1920×1080 的幻灯片上只占 39% 宽——看着又小又糊。
-  // 乘回 scale 后 1 个 PNG 像素对应 1 个 CSS 像素：既铺得开，也不会虚。
-  return { dataUrl, width: size.width * scale, height: size.height * scale }
+  // 显示尺寸 = 声明固有尺寸（2026-11-29 拍板「去 ×2」，与文览编辑器、裸 svg、
+  // 作者意图四方统一口径：写多少显示多少）。位图本身仍是 scale 倍栅格——显示
+  // 尺寸缩回声明值只会更锐。旧的「×2 铺满幻灯」口径退役：图在幻灯上的占比是
+  // 作者用 width/viewBox 表达的事，渲染器不再代劳放大。
+  return { dataUrl, width: size.width, height: size.height }
 }
 
 module.exports = { renderSvg, svgIntrinsicSize, svgOpenTag, stripSvgComments, pxOf }

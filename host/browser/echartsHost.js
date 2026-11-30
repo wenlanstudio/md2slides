@@ -11,6 +11,7 @@
  */
 
 const { fillChannels } = require("../../core/render/diagram")
+const { parseJsonBlock } = require("../../core/render/blockSource")
 
 const DEFAULT_WIDTH = 800
 const DEFAULT_HEIGHT = 450
@@ -50,26 +51,20 @@ const injectDarkTextDefaults = (option, color) => {
 }
 
 /**
- * 围栏里的 echarts 配置：先当 JSON 解析，不行再当 JS 对象字面量求值。
- *
- * 求值这一步只在**本地管线、文档是自己写的**前提下才成立；要渲染来路不明的 md
- * 就别用它（那时只认 JSON 即可）。
+ * 围栏里的 echarts 配置：与编辑器同一个读取器（core blockSource 的
+ * parseJsonBlock），同方言同行为——块配置头、`option =` 赋值前缀、注释、
+ * 尾逗号、无引号键、单引号串，文视图吃得下什么这里就吃得下什么，一文多览
+ * 不许某一览悄悄掉队。编辑器吃不下而 eval 曾吃下的孤僻写法（十六进制数字等）
+ * 两边一致拒收，也不再 eval（来路不明的文档同样进不了这个口子）。
  */
 const parseOption = src => {
   const text = String(src ?? "").trim()
   if (!text) throw new Error("echarts 块是空的")
   try {
-    return JSON.parse(text)
-  } catch {
-    /* 不是 JSON，往下试 JS 对象字面量 */
-  }
-  try {
-    const value = new Function(`return (${text})`)()
-    if (value && typeof value === "object") return value
+    return parseJsonBlock(text).value
   } catch (error) {
-    throw new Error(`echarts 配置既不是合法 JSON 也不是合法 JS 对象：${error.message}`)
+    throw new Error(`echarts 配置解析失败：${error.message}`)
   }
-  throw new Error("echarts 配置解析不出对象")
 }
 
 /**
@@ -123,3 +118,122 @@ const renderEcharts = async (block, opts = {}) => {
 }
 
 module.exports = { renderEcharts, parseOption, DEFAULT_WIDTH, DEFAULT_HEIGHT }
+
+// ---------------------------------------------------------------------------
+// 活实例（2026-11-29 拍板：放映时 echarts 是动态的）。
+//
+// 分页契约不破：deck 的分页靠冻图的**真实像素**测量，所以预通行先挂一个同尺寸
+// 的占位容器（宽高 = 冻图同款缺省），overflow.js 量到的高度一字不差；播放入口
+// （翻到该页 / list 全显）才真正 echarts.init——入场动画随翻页播，翻走即 dispose。
+// 导出（exportImages 逐页 htmlToImage 截屏）走冻帧契约：canvas → 等尺寸 img 换入，
+// 截完还原——htmlToImage 对 canvas 的内联不可靠，换 img 是确定性的。
+// ---------------------------------------------------------------------------
+
+/** container element -> { source, chart|null, frozen }；deck 页面级，run() 重建时 reset。 */
+const liveRegistry = new Map()
+
+const resetLiveEcharts = () => {
+  for (const entry of liveRegistry.values()) entry.chart?.dispose?.()
+  liveRegistry.clear()
+}
+
+/**
+ * 冻图位同款占位：替换 `<pre>`，宽高 = 缺省画布（浏览器侧无逐块尺寸传递，与
+ * renderEcharts 的 opts.width/height 缺省路径一致，分页测量结果相同）。
+ * 居中与主题 img 同语义（display:block + margin:auto）。
+ */
+const mountLiveEcharts = block => {
+  const container = document.createElement("div")
+  container.className = "md2s-echarts-live"
+  container.style.cssText =
+    `width:${DEFAULT_WIDTH}px;height:${DEFAULT_HEIGHT}px;display:block;` +
+    "margin-left:auto;margin-right:auto;"
+  // 源码行号跟着块走（同 injectDiagram）：围栏换成了容器，「点击页跳源码行」
+  // 与 IR 的 srcRange 仍要能定位到图的源码。
+  for (const name of ["data-src-start", "data-src-end"]) {
+    const value = block.pre.getAttribute?.(name)
+    if (value) container.setAttribute(name, value)
+  }
+  liveRegistry.set(container, { source: block.source, chart: null, frozen: false })
+  block.pre.replaceWith(container)
+  return container
+}
+
+/** 容器上真建实例。动画开着——翻到这页动画随页播（这正是拍板要的效果）。 */
+const activateLiveEcharts = (container, opts = {}) => {
+  const entry = liveRegistry.get(container)
+  if (!entry || entry.chart || entry.frozen) return
+  const echarts = globalThis.echarts
+  if (!echarts?.init) {
+    throw new Error("页面里没有 echarts 运行时（globalThis.echarts 未定义）——ensureDiagramLibs 应在 run 前装载")
+  }
+  const option = parseOption(entry.source)
+  const background = opts.background ?? "#ffffff"
+  // 与冻图同一条深底浅字规则：作者显式配色不动。
+  if (isDarkFill(background)) injectDarkTextDefaults(option, DARK_BG_TEXT_COLOR)
+  const chart = echarts.init(container, null, { renderer: "canvas", devicePixelRatio: 2 })
+  chart.setOption(option)
+  entry.chart = chart
+}
+
+const deactivateLiveEcharts = container => {
+  const entry = liveRegistry.get(container)
+  if (entry?.chart) {
+    entry.chart.dispose()
+    entry.chart = null
+  }
+}
+
+const disposeAllLiveEcharts = () => {
+  for (const entry of liveRegistry.values()) {
+    entry.chart?.dispose?.()
+    entry.chart = null
+  }
+}
+
+/** 导出冻帧：canvas → 等尺寸 img（transparent 底——slide 背景本就是截图的一部分）。
+ *  img 带上 md2slides-diagram 族标记与源码行号：IR 的 imageBlock / 跳源码行在
+ *  活图表上与冻图管线读到的形状完全一致。 */
+const freezeLiveEcharts = () => {
+  for (const [container, entry] of liveRegistry) {
+    if (!entry.chart) continue
+    const url = entry.chart.getDataURL({ type: "png", pixelRatio: 2 })
+    const img = document.createElement("img")
+    img.className = "md2slides-diagram"
+    img.setAttribute("data-diagram", "echarts")
+    for (const name of ["data-src-start", "data-src-end"]) {
+      const value = container.getAttribute?.(name)
+      if (value) img.setAttribute(name, value)
+    }
+    img.src = url
+    img.width = DEFAULT_WIDTH
+    img.height = DEFAULT_HEIGHT
+    img.style.cssText = "width:100%;height:100%;display:block;"
+    container.replaceChildren(img)
+    entry.chart.dispose()
+    entry.chart = null
+    entry.frozen = true
+  }
+}
+
+/** 撤掉冻帧 img；重挂哪几页由调用方按当前页 sync（slide 背景下重新 init）。 */
+const unfreezeLiveEcharts = () => {
+  for (const [container, entry] of liveRegistry) {
+    if (!entry.frozen) continue
+    container.replaceChildren()
+    entry.frozen = false
+  }
+}
+
+const liveEchartsIn = root => [...(root?.querySelectorAll?.(".md2s-echarts-live") ?? [])]
+
+Object.assign(module.exports, {
+  mountLiveEcharts,
+  activateLiveEcharts,
+  deactivateLiveEcharts,
+  resetLiveEcharts,
+  disposeAllLiveEcharts,
+  freezeLiveEcharts,
+  unfreezeLiveEcharts,
+  liveEchartsIn,
+})

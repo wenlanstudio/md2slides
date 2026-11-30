@@ -95,4 +95,4 @@ const renderDiagram = (block, opts = {}) => {
   }
 }
 
-module.exports = { renderDiagram, BROWSER_TYPES }
+module.exports = { renderDiagram, BROWSER_TYPES, slideFill }
