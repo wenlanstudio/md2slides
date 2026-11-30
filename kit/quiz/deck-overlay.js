@@ -306,12 +306,13 @@
         wrap.textContent = "暂无作答记录";
         wrap.style.cssText = "font-size:15px;color:#8a97a5;padding:6px 2px";
       } else {
-        wrap.style.cssText = "max-height:150px;overflow:auto;border:1px solid #e9edf2;border-radius:6px";
+        // 全量渲染 + 容器滚动（数据层已不再截断，教师与大班场景要看完整榜）。
+        wrap.style.cssText = "max-height:260px;overflow:auto;border:1px solid #e9edf2;border-radius:6px";
         var table = document.createElement("table");
         table.className = "md2s-quiz-board";
         table.innerHTML = "<thead><tr><th>#</th><th>学号</th><th class='n'>得分</th><th class='n'>答对</th></tr></thead>";
         var tbody = document.createElement("tbody");
-        rows.slice(0, 12).forEach(function (r) {
+        rows.forEach(function (r) {
           var tr = document.createElement("tr");
           tr.setAttribute("data-md2s-quiz-focus", "");
           tr.setAttribute("data-md2s-quiz-action", "row");
