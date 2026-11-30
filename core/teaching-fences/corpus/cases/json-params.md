@@ -1,5 +1,3 @@
-<!--quiz {"id":"jq1","type":"single","answer":"A","point":10,"limit":999}-->
-Shuffle 发生在哪个阶段之间？
+<!--step {"id":"s1","name":"Shuffle","point":4}-->
 
-- Map 与 Reduce
-- 内存与磁盘
+写步骤内容。

@@ -20,6 +20,7 @@ module.exports = {
   COMMAND_VERBS: require("./src/verbs").COMMAND_VERBS,
   FENCE_VERBS: require("./src/verbs").FENCE_VERBS,
   QUIZ_FENCE_VERBS: require("./src/verbs").QUIZ_FENCE_VERBS,
+  QUIZ_JSON_FENCE_VERBS: require("./src/verbs").QUIZ_JSON_FENCE_VERBS,
   ASSERT_VERBS: require("./src/verbs").ASSERT_VERBS,
   // 教学围栏的默认节点动作（喂给 md2slides 的围栏策略钩子 fencePolicy）
   FENCE_ACTIONS: require("./src/verbs").FENCE_ACTIONS,
@@ -30,4 +31,7 @@ module.exports = {
   stripOptionPrefix: require("./src/options").stripOptionPrefix,
   hasPositionDependency: require("./src/options").hasPositionDependency,
   normalizeAnswer: require("./src/answers").normalizeAnswer,
+  normalizeJsonAnswer: require("./src/answers").normalizeJsonAnswer,
+  // JSON 题面围栏块体的唯一归一（scan 发布门与 deck 展开共用，C′）
+  parseJsonQuizBody: require("./src/jsonQuiz").parseJsonQuizBody,
 }

@@ -1,0 +1,7 @@
+{
+  "problems": [
+    { "code": "QUIZ_LEGACY_CARRIER", "line": 1, "verb": "quiz" },
+    { "code": "QUIZ_LEGACY_CARRIER", "line": 5, "verb": "quiz" }
+  ],
+  "warnings": []
+}

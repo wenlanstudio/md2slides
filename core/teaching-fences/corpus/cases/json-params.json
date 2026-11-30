@@ -1,16 +1,5 @@
 {
-  "quizzes": [
-    {
-      "id": "jq1",
-      "type": "single",
-      "answer": 0,
-      "point": 10,
-      "limit": 300,
-      "shuffle": "yes",
-      "stem": "Shuffle 发生在哪个阶段之间？",
-      "options": ["Map 与 Reduce", "内存与磁盘"]
-    }
-  ],
+  "steps": [{ "id": "s1", "name": "Shuffle", "point": 4, "asserts": 0 }],
   "problems": [],
   "warnings": []
 }

@@ -7,19 +7,24 @@
  * 补语料 + 补 SPEC 条目，三样同步——这是「词汇表从窄」能守住的机制前提。
  *
  * 2026-11-10 双轨裁决：quiz 增「题面围栏」形态（```quiz）。它与载荷围栏
- * **产物命运相反**：载荷整块删、题面必须完整进放映/PPTX/学生版。故另立
- * QUIZ_FENCE_VERBS，不并入 FENCE_VERBS——后者继续表示「块体即秘密」，
- * 任何按 FENCE_VERBS 做批量删除/剥离的地方都不该碰到题面。
+ * **产物命运相反**：载荷整块删、题面必须完整进放映/PPTX/学生版。
+ * **2026-11-30 退役（C′ 修订）**：注释族与 ```quiz 题面围栏整体退役，题目
+ * 唯一载体 = JSON 题面围栏（QUIZ_JSON_FENCE_VERBS）。旧写法按普通注释/代码块
+ * 跳过，scan 记 QUIZ_LEGACY_CARRIER 拒发提示转新载体（存量已于同日全量转换）。
  */
 
-/** 注释标记族（独占一行的 `<!--verb ...-->`）。 */
-const COMMAND_VERBS = new Set(["quiz", "step", "fill", "check-file"])
+/** 注释标记族（独占一行的 `<!--verb ...-->`）。quiz 注释已退役（2026-11-30）。 */
+const COMMAND_VERBS = new Set(["step", "fill", "check-file"])
 
 /** 载荷围栏族（块体承载判分秘密，学生版整块删）。 */
 const FENCE_VERBS = new Set(["check-code", "match-output", "sql-result"])
 
-/** 题面围栏族（块体是题面 Markdown，须渲染，不是秘密）。双轨：与注释标记族同参数、同结构。 */
-const QUIZ_FENCE_VERBS = new Set(["quiz"])
+/**
+ * 题面 JSON 围栏族（C′，2026-11-30 裁决）：```quiz-single 等，块体是题目 JSON，
+ * 围栏语言即题型（JSON 的 type 只收 "judge" 书写糖）。与题面围栏同命运——
+ * 须渲染、不是秘密，绝不并入 FENCE_VERBS。info-string 不收参数（一切在 JSON）。
+ */
+const QUIZ_JSON_FENCE_VERBS = new Set(["quiz-single", "quiz-multi", "quiz-fill", "quiz-essay"])
 
 /** 断言性动词：必须归属某个 step（首个 step 前出现 = 发布拒绝，SPEC §六#3）。 */
 const ASSERT_VERBS = new Set(["check-file", "check-code", "match-output", "sql-result"])
@@ -30,6 +35,12 @@ const ASSERT_VERBS = new Set(["check-file", "check-code", "match-output", "sql-r
  */
 const PARAM_KEYS = {
   quiz: new Set(["id", "type", "answer", "point", "limit", "min", "max", "shuffle"]),
+  // JSON 题面围栏：info-string 刻意一个参数都不收——字段全在块体 JSON 里，
+  // info-string 出现任何 key= 都是笔误，按 UNKNOWN_PARAM 拦下
+  "quiz-single": new Set([]),
+  "quiz-multi": new Set([]),
+  "quiz-fill": new Set([]),
+  "quiz-essay": new Set([]),
   step: new Set(["id", "name", "point"]),
   fill: new Set(["id", "min", "max"]),
   "check-file": new Set(["path", "mode"]),
@@ -53,13 +64,17 @@ const FENCE_ACTIONS = {
   "check-code": "hide",
   "match-output": "hide",
   "sql-result": "hide",
-  // 显式登记：题面围栏**不是**载荷，默认动作是渲染。fencePolicy 目前只认
+  // 显式登记：JSON 题面围栏**不是**载荷，默认动作是渲染。fencePolicy 目前只认
   // "hide"，其它动作忽略；写在这里是防止后来有人按「围栏 = 一律 hide」的
-  // 直觉给 quiz 补上 hide，把整道题静默吞掉（比泄题更难发现）。
-  quiz: "render",
+  // 直觉把题面静默吞掉（比泄题更难发现）。题面进放映/导出，秘密（answer /
+  // explain 键）由学生版派生在 JSON 层删键，不走围栏 hide。
+  "quiz-single": "render",
+  "quiz-multi": "render",
+  "quiz-fill": "render",
+  "quiz-essay": "render",
 }
 
 module.exports = {
-  COMMAND_VERBS, FENCE_VERBS, QUIZ_FENCE_VERBS, ASSERT_VERBS,
+  COMMAND_VERBS, FENCE_VERBS, QUIZ_JSON_FENCE_VERBS, ASSERT_VERBS,
   PARAM_KEYS, FENCE_ACTIONS,
 }

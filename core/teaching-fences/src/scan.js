@@ -21,7 +21,8 @@ const { parseFenceInfo } = require("./fence")
 const { parseParams, toInt } = require("./params")
 const { normalizeAnswer } = require("./answers")
 const { stripOptionPrefix, hasPositionDependency } = require("./options")
-const { COMMAND_VERBS, FENCE_VERBS, QUIZ_FENCE_VERBS, ASSERT_VERBS, PARAM_KEYS } = require("./verbs")
+const { parseJsonQuizBody } = require("./jsonQuiz")
+const { COMMAND_VERBS, FENCE_VERBS, QUIZ_JSON_FENCE_VERBS, ASSERT_VERBS, PARAM_KEYS } = require("./verbs")
 
 /** 块级阻断物：quiz 结构被它们打断即判无效（题干归属必须唯一可判，SPEC §2.2）。 */
 const RE_HEADING = /^\s{0,3}#{1,6}\s/
@@ -83,8 +84,16 @@ function scan(md, _opts = {}) {
       const lineEnd = i + 1
 
       const info = parseFenceInfo(fenceOpen[2])
-      if (!info || (!FENCE_VERBS.has(info.verb) && !QUIZ_FENCE_VERBS.has(info.verb))) {
-        continue // 空 info 或普通代码块：整体跳过（体内标记作废）
+      if (!info) continue // 空 info：普通代码块，整体跳过（体内标记作废）
+      if (info.verb === "quiz") {
+        // 旧 ```quiz 题面围栏已退役（C′，2026-11-30）：按代码块跳过 + 拒发提示，
+        // 不静默吞——存量已全量转 JSON 围栏，新写法见 SPEC §2.0 C 轨
+        problem("QUIZ_LEGACY_CARRIER", startLine,
+          "```quiz 题面围栏已退役，请改用 quiz-single/quiz-multi/quiz-fill/quiz-essay（JSON 题面围栏）", "quiz")
+        continue
+      }
+      if (!FENCE_VERBS.has(info.verb) && !QUIZ_JSON_FENCE_VERBS.has(info.verb)) {
+        continue // 普通代码块：整体跳过（体内标记作废）
       }
       const params = info.params
       if (params === null) {
@@ -93,18 +102,17 @@ function scan(md, _opts = {}) {
       }
       validateParams(info.verb, params, startLine, problem)
 
-      // 题面围栏：块体是题面 Markdown，与注释标记族归一成同一个 quiz 结构。
-      // 刻意不进 out.fences —— fences 的语义是「块体即秘密、学生版整块删」，
-      // 任何按 fences 批量剥离的地方都不该把题目一起删掉。
-      if (QUIZ_FENCE_VERBS.has(info.verb)) {
+      // JSON 题面围栏（C′）：块体是题目 JSON，归一成同一份 quiz 结构。
+      // 与题面围栏一样不进 out.fences——题面不是秘密，不能被按 fences 的
+      // 批量剥离误删；秘密（answer/explain 键）由学生版派生在 JSON 层删。
+      if (QUIZ_JSON_FENCE_VERBS.has(info.verb)) {
         if (!closed) {
           problem("QUIZ_FENCE_UNCLOSED", startLine,
-            "```quiz 围栏没有闭合行（题面会一直吃到文末）", "quiz")
+            `\`\`\`${info.verb} 围栏没有闭合行（块体会一直吃到文末）`, info.verb)
         }
-        const rec = { verb: "quiz", params, line: startLine }
-        collectQuiz(lines, startLine - 1, rec, out,
+        collectQuizJson(info.verb, body.join("\n"), out,
           { usedIds, seq, problem, warning },
-          { from: bodyStart, stop: bodyEnd, source: "fence", lineStart: startLine, lineEnd })
+          { lineStart: startLine, lineEnd })
         continue
       }
 
@@ -130,6 +138,13 @@ function scan(md, _opts = {}) {
     // ---- 注释标记行 ----
     const mark = parseCommand(line)
     if (mark) {
+      if (mark.verb === "quiz") {
+        // 旧 <!--quiz--> 注释题已退役（C′，2026-11-30）：当普通注释跳过 + 拒发提示
+        problem("QUIZ_LEGACY_CARRIER", i + 1,
+          "<!--quiz--> 注释题已退役，请改用 quiz-single/quiz-multi/quiz-fill/quiz-essay（JSON 题面围栏）", "quiz")
+        i++
+        continue
+      }
       if (!COMMAND_VERBS.has(mark.verb)) { i++; continue } // 分栏等普通注释
       const rec = { verb: mark.verb, params: null, line: i + 1, raw: line.trim() }
       out.marks.push(rec)
@@ -154,10 +169,6 @@ function scan(md, _opts = {}) {
       }
       validateParams(mark.verb, rec.params, rec.line, problem)
 
-      if (mark.verb === "quiz") {
-        i = collectQuiz(lines, i, rec, out, { usedIds, seq, problem, warning })
-        continue
-      }
       if (mark.verb === "step") {
         const { explicit, fallback } = takeId(rec, "step", usedIds, seq, problem)
         const id = explicit ?? fallback
@@ -188,146 +199,6 @@ function scan(md, _opts = {}) {
   return out
 }
 
-// ---------------------------------------------------------------------------
-// quiz 组装（SPEC §2.2 结构硬约束：标记 → 空行 → 题干段落 → 空行 → 选项列表）
-// ---------------------------------------------------------------------------
-
-const isBlank = l => !l.trim()
-const isBlocker = l =>
-  RE_HEADING.test(l) || RE_BLOCKQUOTE.test(l) || RE_TABLE.test(l) ||
-  /^\s{0,3}`{3,}/.test(l) || RE_MARK.test(l)
-
-/**
- * 从标记行下标开始组装一道题；返回扫描推进到的新下标。
- * 结构无效时题目不入 `quizzes`（标记原样保留在 marks 里，老师看得到没生效）。
- *
- * `span` 给题面围栏用：{from, stop} 把题干/选项的查找限定在围栏块体内，
- * {source, lineStart, lineEnd} 让派生层知道该按哪段行区间整块替换。
- * 注释标记族不传 span：from = 标记行之后，stop = 文末——行为和双轨前一致。
- * 两种载体共用这一份组装逻辑，「预览认得出的题，判分认不出」的漂移无处产生。
- */
-function collectQuiz(lines, i, rec, out, ctx, span = {}) {
-  const { usedIds, seq, problem, warning } = ctx
-  const from = span.from ?? i + 1
-  const stop = span.stop ?? lines.length
-  const params = rec.params
-  const type = params.type ?? "single"
-  if (!QUIZ_TYPES.has(type)) {
-    problem("BAD_ENUM", rec.line, `quiz type「${type}」不合法（single/multi/fill/essay）`, "quiz")
-    return i + 1
-  }
-
-  // 题干：跳过空行后第一个连续段落
-  let j = from
-  while (j < stop && isBlank(lines[j])) j++
-  const stemLines = []
-  while (j < stop && !isBlank(lines[j]) && !isBlocker(lines[j]) && !RE_LIST_ITEM.test(lines[j])) {
-    stemLines.push(lines[j].trim())
-    j++
-  }
-  if (!stemLines.length) {
-    problem("QUIZ_NO_STEM", rec.line, "quiz 标记后没有题干段落（标记 → 空行 → 题干 → 空行 → 选项）", "quiz")
-    return i + 1
-  }
-  while (j < stop && isBlank(lines[j])) j++
-
-  // 选项：fill/essay 只要题干；其余必须紧跟选项列表
-  const options = []
-  if (type === "single" || type === "multi") {
-    let inList = false
-    while (j < stop) {
-      const line = lines[j]
-      if (isBlank(line)) break // 空行结束列表（列表内空行属多段列表，v0.1 从简）
-      const item = RE_LIST_ITEM.exec(line)
-      if (item) {
-        const stripped = stripOptionPrefix(item[1])
-        options.push(stripped)
-        inList = true
-        j++
-        continue
-      }
-      // 缩进续行并入上一选项（选项两行描述是讲义常态）
-      if (inList && /^\s{2,}\S/.test(line)) {
-        options[options.length - 1].text += " " + line.trim()
-        j++
-        continue
-      }
-      break
-    }
-    if (!options.length) {
-      problem("QUIZ_NO_OPTIONS", rec.line, "single/multi 题没有选项列表（- 开头的列表）", "quiz")
-      return i + 1
-    }
-  }
-
-  // ---- 字段校验与组装 ----
-  // 显式 id 重复检查先行；缺省 id 的内容寻址要等题面组装完（指纹吃 stem/options），
-  // 先用占位号组装，下方立即换正身。
-  const { explicit, fallback } = takeId(rec, "quiz", usedIds, seq, problem)
-  const quiz = {
-    id: fallback,
-    type,
-    answer: null,
-    point: toInt(params.point) ?? 5,
-    limit: clampLimit(params.limit),
-    min: toInt(params.min),
-    max: toInt(params.max),
-    shuffle: params.shuffle ?? "yes",
-    stem: stemLines.join("\n"),
-    options,
-    line: rec.line,
-    // 双轨来源：comment = 注释标记族（题块边界靠启发式），fence = 题面围栏
-    // （边界确定，lineStart/lineEnd 是 1 基半开区间，派生按行整块替换用）。
-    source: span.source ?? "comment",
-    lineStart: span.lineStart ?? null,
-    lineEnd: span.lineEnd ?? null,
-    // id 是教师起名（explicit）还是内容寻址（ADR-26）；下游（题库 UI）可据此展示
-    autoId: !explicit,
-  }
-  if (!explicit) {
-    quiz.id = autoQuizId(quiz)
-    // 防御：内容指纹撞上本文档某个显式 id（概率可忽略，撞了给可读错误不静默）
-    const prev = usedIds.quiz.get(quiz.id)
-    if (prev) {
-      problem("QUIZ_DUPLICATE_ID", rec.line, `quiz id「${quiz.id}」与第 ${prev} 行重复`, "quiz")
-    } else {
-      usedIds.quiz.set(quiz.id, rec.line)
-    }
-  } else {
-    quiz.id = explicit
-  }
-
-  const answer = normalizeAnswer(params.answer, type)
-  if (answer === null && type !== "essay") {
-    problem("QUIZ_NO_ANSWER", rec.line,
-      `quiz「${quiz.id}」缺 answer 或 answer 认不出（非 essay 必填，宁拒不猜）`, "quiz")
-  } else {
-    quiz.answer = answer
-  }
-  if (Array.isArray(answer) && answer.some(a => a >= options.length)) {
-    problem("QUIZ_ANSWER_OUT_OF_RANGE", rec.line,
-      `quiz「${quiz.id}」answer 超出选项范围（${options.length} 个选项）`, "quiz")
-  } else if (typeof answer === "number" && options.length && answer >= options.length) {
-    problem("QUIZ_ANSWER_OUT_OF_RANGE", rec.line,
-      `quiz「${quiz.id}」answer 超出选项范围（${options.length} 个选项）`, "quiz")
-  }
-  if (!["yes", "no"].includes(quiz.shuffle)) {
-    problem("BAD_ENUM", rec.line, `quiz「${quiz.id}」shuffle 只认 yes/no`, "quiz")
-    quiz.shuffle = "yes"
-  }
-
-  // W1：开着乱序 + 选项引用字母/位置 → 自相矛盾，提示但不拒发（SPEC §2.4）
-  if (quiz.shuffle !== "no" && (type === "single" || type === "multi") && options.length >= 3) {
-    if (hasPositionDependency(options.map(o => o.text))) {
-      warning("SHUFFLE_POSITION_DEPENDENT", rec.line,
-        `quiz「${quiz.id}」选项疑似依赖字母或位置（如「以上都对」），建议 shuffle=no`)
-    }
-  }
-
-  out.quizzes.push(quiz)
-  return j
-}
-
 function clampLimit(raw) {
   const n = toInt(raw)
   if (n == null) return 30
@@ -335,8 +206,94 @@ function clampLimit(raw) {
 }
 
 // ---------------------------------------------------------------------------
+// JSON 题面围栏（quiz-single 一族，C′）：块体 JSON → 同一份 quiz 结构。
+// 字段归一唯一实现在 src/jsonQuiz.js（deck 展开同源）；本函数只补 scan 特有
+// 的三件事：行号、id 去重（显式冲突 + 指纹撞显式 id）、W1 位置依赖警告。
+// ---------------------------------------------------------------------------
+
+/**
+ * 把一道 JSON 题归一成与 collectQuiz 相同的 quiz 记录，差异只有三处：
+ *   - source: "json"，lineStart/lineEnd 同题面围栏（1 基半开区间）
+ *   - 新增教学元数据 difficulty / kp / explanation（旧载体为 null/[]，wenshu
+ *     侧按可空字段映射，ADR-27 身份域不受影响）
+ *   - judge 是书写糖：归一成 ["正确","错误"] 两选项单选再入库，存储层仍是四种
+ *
+ * 结构无效时题目不入 quizzes（围栏原样保留，问题挂 problems）。
+ */
+function collectQuizJson(verb, bodyText, out, ctx, span) {
+  const { usedIds, seq, problem, warning } = ctx
+  const line = span.lineStart
+
+  const parsed = parseJsonQuizBody(bodyText, verb)
+  if (!parsed.ok) {
+    problem(parsed.code, line, parsed.message, verb)
+    return
+  }
+  const f = parsed.fields
+  for (const p of parsed.problems) problem(p.code, line, p.message, verb)
+
+  // ---- id：显式优先，缺省内容寻址（指纹 = type + stem + 选项文本，同 ADR-26）----
+  const { explicit, fallback } = takeId({ params: { id: f.id }, line }, "quiz", usedIds, seq, problem)
+  const quiz = {
+    id: fallback,
+    type: f.type,
+    answer: f.answer,
+    point: toInt(f.point) ?? 5,
+    limit: clampLimit(f.limit),
+    min: toInt(f.min),
+    max: toInt(f.max),
+    shuffle: f.shuffle,
+    stem: f.stem,
+    options: f.options,
+    line,
+    source: "json",
+    lineStart: span.lineStart,
+    lineEnd: span.lineEnd,
+    autoId: !explicit,
+    difficulty: f.difficulty,
+    kp: f.kp,
+    explanation: f.explanation,
+  }
+  if (!explicit) {
+    quiz.id = autoQuizId(quiz)
+    const prev = usedIds.quiz.get(quiz.id)
+    if (prev) {
+      problem("QUIZ_DUPLICATE_ID", line, `quiz id「${quiz.id}」与第 ${prev} 行重复`, "quiz")
+    } else {
+      usedIds.quiz.set(quiz.id, line)
+    }
+  } else {
+    quiz.id = explicit
+  }
+
+  if (Array.isArray(quiz.answer) && quiz.answer.some(a => a >= quiz.options.length)) {
+    problem("QUIZ_ANSWER_OUT_OF_RANGE", line,
+      `quiz「${quiz.id}」answer 超出选项范围（${quiz.options.length} 个选项）`, verb)
+  } else if (typeof quiz.answer === "number" && quiz.options.length && quiz.answer >= quiz.options.length) {
+    problem("QUIZ_ANSWER_OUT_OF_RANGE", line,
+      `quiz「${quiz.id}」answer 超出选项范围（${quiz.options.length} 个选项）`, verb)
+  }
+  if (!["yes", "no"].includes(quiz.shuffle)) {
+    problem("BAD_ENUM", line, `quiz「${quiz.id}」shuffle 只认 yes/no`, verb)
+    quiz.shuffle = "yes"
+  }
+
+  // W1：与围栏族同一条位置依赖提示
+  if (quiz.shuffle !== "no" && (quiz.type === "single" || quiz.type === "multi") && quiz.options.length >= 3) {
+    if (hasPositionDependency(quiz.options.map(o => o.text))) {
+      warning("SHUFFLE_POSITION_DEPENDENT", line,
+        `quiz「${quiz.id}」选项疑似依赖字母或位置（如「以上都对」），建议 shuffle=no`)
+    }
+  }
+
+  out.quizzes.push(quiz)
+}
+
+// ---------------------------------------------------------------------------
 // fill 作答区：标记之后到下一个块级边界（指令标记/围栏/标题）为止（SPEC §3.3）
 // ---------------------------------------------------------------------------
+
+const isBlank = l => !l || !l.trim()
 
 function collectFill(lines, i, info, out) {
   let j = i + 1

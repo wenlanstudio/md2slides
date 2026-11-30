@@ -1,6 +1,6 @@
 {
   "quizzes": [
-    { "id": "w1", "answer": 3 }
+    { "id": "w1", "type": "multi", "answer": [3] }
   ],
   "problems": [],
   "warnings": [

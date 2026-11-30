@@ -87,21 +87,15 @@ const LECTURE = [
   "",
   "## 随堂测",
   "",
-  '<!--quiz {"answer":"B","limit":30}-->',
-  "1 + 1 = ?",
-  "",
-  "- 1",
-  "- 2",
-  "- 3",
-  "- 4",
+  "```quiz-single",
+  '{ "stem": "1 + 1 = ?", "options": ["1", "2", "3", "4"], "answer": "B", "limit": 30 }',
+  "```",
   "",
   "## 没写答案的题",
   "",
-  '<!--quiz {"limit":20}-->',
-  "这道题故意没写答案",
-  "",
-  "- 甲",
-  "- 乙",
+  "```quiz-single",
+  '{ "stem": "这道题故意没写答案", "options": ["甲", "乙"], "limit": 20 }',
+  "```",
   "",
 ].join("\n")
 
@@ -181,7 +175,8 @@ async function main() {
     const open = await student.next("question_open", 5000)
     check("点「发放」后学生端收到题目（且不含答案）", () => {
       assert.equal(open.stem, "1 + 1 = ?")
-      assert.deepEqual(open.options, ["1", "2", "3", "4"])
+      assert.deepEqual(open.options, ["A. 1", "B. 2", "C. 3", "D. 4"],
+        "选项文字带生成字母（deck 竞答按书写顺序，字母稳定；平台发题吃 scan 剥离后的记录）")
       assert.equal("answer" in open, false, "作答期间不得下发答案")
     })
 

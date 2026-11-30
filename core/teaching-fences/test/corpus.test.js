@@ -41,6 +41,10 @@ function projectQuiz(q, expected) {
     source: q.source,
     lineStart: q.lineStart,
     lineEnd: q.lineEnd,
+    // C′ JSON 题面围栏的教学元数据：期望里写了才比较（旧载体恒为 null/[]）
+    difficulty: q.difficulty,
+    kp: q.kp,
+    explanation: q.explanation,
   }
   return pick(full, expected)
 }

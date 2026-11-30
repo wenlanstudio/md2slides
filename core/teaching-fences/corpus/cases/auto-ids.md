@@ -1,20 +1,14 @@
-<!--quiz answer=B-->
-没有 id 的第一题。
+```quiz-single
+{ "stem": "没有 id 的第一题。", "options": ["甲", "乙"], "answer": "B" }
+```
 
-- 甲
-- 乙
+```quiz-single
+{ "stem": "没有 id 的第二题。", "options": ["甲", "乙"], "answer": "A", "point": 2 }
+```
 
-<!--quiz answer=A point=2-->
-没有 id 的第二题。
-
-- 甲
-- 乙
-
-<!--quiz id=named-1 answer=A-->
-显式 id 原样保留。
-
-- 对
-- 错
+```quiz-single
+{ "id": "named-1", "stem": "显式 id 原样保留。", "options": ["对", "错"], "answer": "A" }
+```
 
 <!--step id=step-a name="实验步骤"-->
 

@@ -10,8 +10,8 @@
     }
   ],
   "fences": [
-    { "verb": "check-code", "lineStart": 21 },
-    { "verb": "match-output", "lineStart": 32 }
+    { "verb": "check-code", "lineStart": 19 },
+    { "verb": "match-output", "lineStart": 30 }
   ],
   "steps": [
     { "id": "wc-s1", "name": "编写 Mapper", "point": 7, "asserts": 1 },

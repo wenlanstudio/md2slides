@@ -1,18 +1,7 @@
-<!--quiz id=dup answer=A-->
-第一题。
+```quiz-single
+{ "id": "dup", "stem": "第一题。", "options": ["对", "错"], "answer": "A" }
+```
 
-- 对
-- 错
-
-<!--quiz id=dup answer=A-->
-同一 id 再来一次。
-
-- 对
-- 错
-
-<!--quiz id=head answer=A-->
-
-## 标题打断了结构
-
-- 对
-- 错
+```quiz-single
+{ "id": "dup", "stem": "同一 id 再来一次。", "options": ["对", "错"], "answer": "A" }
+```

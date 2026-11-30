@@ -15,9 +15,11 @@ const {
   stripOptionPrefix,
   hasPositionDependency,
   normalizeAnswer,
+  normalizeJsonAnswer,
+  scan,
   COMMAND_VERBS,
   FENCE_VERBS,
-  QUIZ_FENCE_VERBS,
+  QUIZ_JSON_FENCE_VERBS,
   FENCE_ACTIONS,
 } = require("../index.js")
 const { autoQuizId } = require("../src/autoid.js")
@@ -106,16 +108,81 @@ test("hasPositionDependency: 信号词与字母引用", () => {
 
 // ---- 动词表（SPEC §十：v0 收录 7 个）----
 
-test("动词白名单 = 4 注释 + 3 载荷围栏 + 1 题面围栏", () => {
-  assert.deepStrictEqual([...COMMAND_VERBS].sort(), ["check-file", "fill", "quiz", "step"])
+test("动词白名单 = 3 注释 + 3 载荷围栏 + 4 JSON 题面围栏（旧双轨已退役）", () => {
+  assert.deepStrictEqual([...COMMAND_VERBS].sort(), ["check-file", "fill", "step"])
   assert.deepStrictEqual([...FENCE_VERBS].sort(), ["check-code", "match-output", "sql-result"])
-  assert.deepStrictEqual([...QUIZ_FENCE_VERBS], ["quiz"])
-  // 题面围栏与载荷围栏产物命运相反：绝不能被默认 hide 一起吞掉
+  assert.deepStrictEqual([...QUIZ_JSON_FENCE_VERBS].sort(),
+    ["quiz-essay", "quiz-fill", "quiz-multi", "quiz-single"])
+  // 题面与载荷围栏产物命运相反：绝不能被默认 hide 一起吞掉
   for (const verb of FENCE_VERBS) assert.equal(FENCE_ACTIONS[verb], "hide")
-  assert.notEqual(FENCE_ACTIONS.quiz, "hide", "quiz 是题面，不是秘密")
+  for (const verb of QUIZ_JSON_FENCE_VERBS) {
+    assert.notEqual(FENCE_ACTIONS[verb], "hide", `${verb} 同样是题面`)
+  }
 })
 
-test("parseFenceInfo: ```quiz info-string 与注释族共用参数语法", () => {
+test("旧双轨退役：```quiz 围栏与 <!--quiz--> 注释按 QUIZ_LEGACY_CARRIER 拒发", () => {
+  const md = [
+    "```quiz",
+    '{ "stem": "旧围栏", "options": ["甲", "乙"], "answer": 0 }',
+    "```",
+    "",
+    "<!--quiz id=c1 answer=A-->",
+    "旧注释题。",
+  ].join("\n")
+  const result = scan(md)
+  assert.deepEqual(result.quizzes, [], "旧载体不再产题")
+  assert.deepEqual(result.problems.map(p => p.code),
+    ["QUIZ_LEGACY_CARRIER", "QUIZ_LEGACY_CARRIER"])
+})
+
+// ---- normalizeJsonAnswer：JSON 题面围栏的答案归一（C′）----
+
+test("normalizeJsonAnswer: single 收 0 基数字/字母/数字串", () => {
+  assert.equal(normalizeJsonAnswer(0, "single"), 0)
+  assert.equal(normalizeJsonAnswer("B", "single"), 1)
+  assert.equal(normalizeJsonAnswer("2", "single"), 2)
+  assert.equal(normalizeJsonAnswer(-1, "single"), null)
+  assert.equal(normalizeJsonAnswer(1.5, "single"), null)
+})
+
+test("normalizeJsonAnswer: multi 收 0 基数字数组或字母串；空数组不猜", () => {
+  assert.deepStrictEqual(normalizeJsonAnswer([0, 2], "multi"), [0, 2])
+  assert.deepStrictEqual(normalizeJsonAnswer("AC", "multi"), [0, 2])
+  assert.equal(normalizeJsonAnswer([], "multi"), null)
+  assert.equal(normalizeJsonAnswer([0, "A"], "multi"), null, "混入非整数整体拒收")
+})
+
+test("normalizeJsonAnswer: fill/essay 只收字符串", () => {
+  assert.equal(normalizeJsonAnswer("jps ", "fill"), "jps")
+  assert.equal(normalizeJsonAnswer("", "fill"), null)
+  assert.equal(normalizeJsonAnswer(42, "fill"), null)
+  assert.equal(normalizeJsonAnswer(null, "essay"), null)
+})
+
+test("normalizeJsonAnswer: judge 布尔/T·F/正确·错误 → 0/1", () => {
+  assert.equal(normalizeJsonAnswer(true, "judge"), 0)
+  assert.equal(normalizeJsonAnswer(false, "judge"), 1)
+  assert.equal(normalizeJsonAnswer("T", "judge"), 0)
+  assert.equal(normalizeJsonAnswer("f", "judge"), 1)
+  assert.equal(normalizeJsonAnswer("正确", "judge"), 0)
+  assert.equal(normalizeJsonAnswer("错误", "judge"), 1)
+  assert.equal(normalizeJsonAnswer("X", "judge"), null)
+})
+
+// ---- JSON 题面围栏的 scan 行为（文档级锁一条：info-string 不收参数）----
+
+test("scan: quiz-single 的 info-string 参数按 UNKNOWN_PARAM 拦下（字段全在 JSON）", () => {
+  const md = [
+    "```quiz-single id=x",
+    '{ "stem": "题干", "options": ["甲", "乙"], "answer": 0 }',
+    "```",
+  ].join("\n")
+  const result = scan(md)
+  assert.equal(result.quizzes.length, 1, "题目本身照常归一")
+  assert.deepEqual(result.problems.map(p => p.code), ["UNKNOWN_PARAM"])
+})
+
+test("parseFenceInfo: info-string 参数双形式（动词无关原语）", () => {
   assert.deepStrictEqual(parseFenceInfo('quiz id=q1 answer=B point=3 shuffle=no'), {
     verb: "quiz",
     params: { id: "q1", answer: "B", point: "3", shuffle: "no" },

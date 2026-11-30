@@ -1,0 +1,29 @@
+{
+  "quizzes": [
+    { "type": "multi", "stem": "选项不足的多选", "options": ["甲", "乙"] },
+    { "type": "single", "stem": "答案越界", "options": ["甲", "乙"], "answer": 5 },
+    { "type": "single", "stem": "题型冲突", "options": ["甲", "乙", "丙"], "answer": null },
+    { "type": "fill", "stem": "没有答案的填空 ______", "answer": null },
+    { "type": "single", "stem": "难度越界", "answer": 0, "difficulty": null },
+    { "type": "single", "stem": "kp 带空白", "kp": [] },
+    { "type": "essay", "stem": "essay 不收 options", "answer": "答" },
+    { "type": "fill", "stem": "填空缺空位", "answer": null },
+    { "type": "single", "stem": "没闭合的题", "answer": 0 }
+  ],
+  "problems": [
+    { "code": "QUIZ_NO_OPTIONS", "line": 3, "verb": "quiz-single" },
+    { "code": "QUIZ_JSON_FIELD", "line": 7, "verb": "quiz-multi" },
+    { "code": "QUIZ_ANSWER_OUT_OF_RANGE", "line": 11, "verb": "quiz-single" },
+    { "code": "BAD_ENUM", "line": 15, "verb": "quiz-single" },
+    { "code": "QUIZ_NO_ANSWER", "line": 15, "verb": "quiz-single" },
+    { "code": "QUIZ_NO_ANSWER", "line": 19, "verb": "quiz-fill" },
+    { "code": "BAD_ENUM", "line": 23, "verb": "quiz-single" },
+    { "code": "QUIZ_KP_PATH", "line": 27, "verb": "quiz-single" },
+    { "code": "QUIZ_JSON_FIELD", "line": 31, "verb": "quiz-essay" },
+    { "code": "QUIZ_JSON_UNREADABLE", "line": 35, "verb": "quiz-single" },
+    { "code": "QUIZ_JSON_FIELD", "line": 39, "verb": "quiz-fill" },
+    { "code": "QUIZ_NO_ANSWER", "line": 39, "verb": "quiz-fill" },
+    { "code": "QUIZ_FENCE_UNCLOSED", "line": 43, "verb": "quiz-single" }
+  ],
+  "warnings": []
+}

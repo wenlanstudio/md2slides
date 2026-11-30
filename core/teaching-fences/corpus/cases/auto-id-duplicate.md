@@ -1,11 +1,7 @@
-<!--quiz answer=B-->
-1 + 1 = ?
+```quiz-single
+{ "stem": "1 + 1 = ?", "options": ["2", "3"], "answer": "B" }
+```
 
-- 2
-- 3
-
-<!--quiz answer=B-->
-1 + 1 = ?
-
-- 2
-- 3
+```quiz-single
+{ "stem": "1 + 1 = ?", "options": ["2", "3"], "answer": "B" }
+```

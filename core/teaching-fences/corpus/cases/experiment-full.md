@@ -4,11 +4,9 @@ course: BD101
 chapter: "3"
 ---
 
-<!--quiz id=wc-q1 answer=B point=3-->
-MapReduce 的数据本地性指的是？
-
-- A. 数据存在内存
-- B. 计算靠近数据
+```quiz-single
+{ "id": "wc-q1", "stem": "MapReduce 的数据本地性指的是？", "options": ["数据存在内存", "计算靠近数据"], "answer": "B", "point": 3 }
+```
 
 <!--step id=wc-s1 name="编写 Mapper" point=7-->
 

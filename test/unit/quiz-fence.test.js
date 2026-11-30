@@ -1,11 +1,11 @@
 "use strict"
 
 /**
- * quiz-fence.test.js — 双轨题目语法在渲染侧的全链回归（2026-11-10）。
+ * quiz-fence.test.js — JSON 题面围栏（C′）在渲染侧的全链回归。
  *
- * 锁住四件事：题面围栏不会变成 <pre>；块体的 Markdown 与 KaTeX 公式真的渲染；
- * 两种载体在同一份讲义里归一成同样的题目卡；载荷围栏的默认 hide 不误伤题面。
- * 题干/选项仍是普通 <p>/<li>，所以分页、IR、PPTX、classbuzz 宿主零改动复用。
+ * 锁住五件事：围栏不落 <pre>；题面 Markdown / KaTeX 真渲染且不重复；题号 DOM
+ * 与 scan 同源（deck 发题链的映射前提，ADR-26）；载荷围栏默认 hide 不误伤题面；
+ * 坏 JSON 与旧双轨（2026-11-30 退役）不静默产题。
  */
 
 const test = require("node:test")
@@ -14,26 +14,17 @@ const { JSDOM } = require("jsdom")
 
 const { renderMarkdown } = require("../../core/parse/markdown")
 const { readQuizzes } = require("../../core/quiz/parse")
-const { FENCE_ACTIONS } = require("../../core/teaching-fences")
+const { FENCE_ACTIONS, scan } = require("../../core/teaching-fences")
 
 const FENCE_MD = [
-  "# 双轨讲义",
+  "# 题面讲义",
   "",
-  "```quiz id=qf1 answer=B point=3",
-  "求 $\\sum_{i=1}^n i$ 的值？（**n 为正整数**）",
-  "",
-  "- A. $n(n+1)$",
-  "- B. $n(n+1)/2$",
-  "- C. $n^2$",
+  "```quiz-single",
+  '{ "id": "qf1", "stem": "求 $\\\\sum_{i=1}^n i$ 的值？（**n 为正整数**）",',
+  '  "options": ["$n(n+1)$", "$n(n+1)/2$", "$n^2$"], "answer": "B", "point": 3 }',
   "```",
   "",
-  "<!--quiz id=qc1 answer=A-->",
-  "注释族题目仍在",
-  "",
-  "- 甲",
-  "- 乙",
-  "",
-  "```check-code path=a.py",
+  "```check-code path=src/Main.java mode=loose",
   "SECRET_PAYLOAD_MARKER",
   "```",
   "",
@@ -50,7 +41,7 @@ const domOf = html => {
   return dom.window.document
 }
 
-test("```quiz 不渲染成代码块，题干与选项挂上题目卡属性", () => {
+test("JSON 围栏不渲染成代码块，题干与选项挂上题目卡属性", () => {
   const html = renderMarkdown(FENCE_MD)
   assert.ok(!html.includes("&lt;!--quiz"), "围栏体不能被当成字面代码")
   assert.ok(!/<pre[^>]*>\s*<code[^>]*>\s*求/.test(html), "题面不能落进 <pre><code>")
@@ -63,7 +54,7 @@ test("```quiz 不渲染成代码块，题干与选项挂上题目卡属性", () 
   assert.equal(meta.limit, 30)
 })
 
-test("块体走同一套 Markdown / KaTeX：公式、加粗、行内代码都渲染，且不重复", () => {
+test("题面走同一套 Markdown / KaTeX：公式、加粗都渲染，且不重复", () => {
   const html = renderMarkdown(FENCE_MD)
   // 题干 1 个 + 选项 3 个 = 4 个行内公式；重复渲染会变成 8 个
   assert.equal((html.match(/class="katex"/g) || []).length, 4)
@@ -73,31 +64,30 @@ test("块体走同一套 Markdown / KaTeX：公式、加粗、行内代码都渲
   const items = [...domOf(html).querySelectorAll('[data-md2s-quiz-options="qf1"] > li')]
   assert.equal(items.length, 3)
   for (const li of items) {
-    assert.equal((li.textContent.match(/A\.|B\.|C\./g) || []).length, 1, "选项文字不能渲染两遍")
+    assert.equal((li.textContent.match(/A\.|B\.|C\./g) || []).length, 1, "选项字母（生成）不能渲染两遍")
   }
 })
 
-test("双轨并存：readQuizzes 同时读出围栏题与注释题", () => {
+test("readQuizzes 读出 JSON 题：KaTeX 的三份副本要还原成作者写的 TeX", () => {
   const doc = domOf(renderMarkdown(FENCE_MD))
   const quizzes = readQuizzes(doc)
-  assert.deepEqual(quizzes.map(q => q.qid), ["qf1", "qc1"])
+  assert.deepEqual(quizzes.map(q => q.qid), ["qf1"])
   assert.deepEqual(quizzes[0].options, [
     "A. $n(n+1)$", "B. $n(n+1)/2$", "C. $n^2$",
-  ], "KaTeX 的三份副本要还原成作者写的 TeX")
+  ])
   assert.match(quizzes[0].stem, /求 \$\\sum_\{i=1\}\^n i\$ 的值？/)
   assert.equal(quizzes[0].answer, 1)
-  assert.deepEqual(quizzes[1].options, ["甲", "乙"])
-  assert.equal(quizzes[1].answer, 0)
 })
 
-test("围栏体的 data-src-* 指回原文行号（点击放映页跳源码不跳错）", () => {
+test("JSON 围栏的 data-src-* 指回围栏行（整块回跳，题面无逐行对应）", () => {
   const html = renderMarkdown(FENCE_MD)
-  assert.match(html, /<p[^>]*data-md2s-quiz="qf1"[^>]*data-src-start="4"/)
-  assert.match(html, /<ul[^>]*data-md2s-quiz-options="qf1"[^>]*data-src-start="6"/)
+  // 围栏开栏行 = 1 基第 3 行
+  assert.match(html, /<p[^>]*data-md2s-quiz="qf1"[^>]*data-src-start="3"/)
+  assert.match(html, /<ul[^>]*data-md2s-quiz-options="qf1"[^>]*data-src-start="3"/)
 })
 
-test("题面围栏不是载荷：默认不 hide，载荷与普通代码块各守其位", () => {
-  assert.notEqual(FENCE_ACTIONS.quiz, "hide")
+test("题面不是载荷：默认不 hide，载荷与普通代码块各守其位", () => {
+  assert.notEqual(FENCE_ACTIONS["quiz-single"], "hide")
   const html = renderMarkdown(FENCE_MD)
   assert.ok(html.includes("求"), "题面必须完整进产物")
   assert.ok(!html.includes("SECRET_PAYLOAD_MARKER"), "载荷仍默认 hide")
@@ -106,10 +96,10 @@ test("题面围栏不是载荷：默认不 hide，载荷与普通代码块各守
   assert.ok(html.includes("结尾正文。"))
 })
 
-test("参数读不出的 ```quiz 原样渲染成代码块（不静默吞笔误）", () => {
+test("坏 JSON 的围栏原样渲染成代码块（不静默吞笔误）", () => {
   const html = renderMarkdown([
-    "```quiz 这不是参数也不是 JSON",
-    "题干？",
+    "```quiz-single",
+    "这不是 JSON",
     "```",
     "",
   ].join("\n"))
@@ -117,23 +107,21 @@ test("参数读不出的 ```quiz 原样渲染成代码块（不静默吞笔误�
   assert.ok(!html.includes("data-md2s-quiz"), "无效题不挂题目卡属性")
 })
 
-test("围栏边界确定：题后内容不被吃掉，后面的注释题与代码块照常渲染", () => {
+test("围栏边界确定：题后内容不被吃掉", () => {
   const html = renderMarkdown(FENCE_MD)
-  assert.equal((html.match(/data-md2s-quiz=/g) || []).length, 2, "两道题都在")
-  assert.ok(html.includes("注释族题目仍在"))
+  assert.equal((html.match(/data-md2s-quiz=/g) || []).length, 1, "一道题")
   assert.ok(html.includes("System.out.println(1);"))
-  assert.ok(!html.includes("&lt;!--quiz"), "闭合行没把后续内容吞成字面代码")
   assert.ok(html.includes("结尾正文。"))
 })
 
-test("multi / fill 题型在围栏里同样归一", () => {
+test("multi / judge / fill 的 JSON 形态同样归一（multi 成卡；fill 不成卡照常进产物）", () => {
   const html = renderMarkdown([
-    '```quiz id=qm1 type=multi answer=AC',
-    "选出偶数",
+    "```quiz-multi",
+    '{ "id": "qm1", "stem": "选出偶数（多选）：", "options": ["2", "3", "4"], "answer": "AC" }',
+    "```",
     "",
-    "- A. 2",
-    "- B. 3",
-    "- C. 4",
+    "```quiz-fill",
+    '{ "id": "qfill1", "stem": "写出结论 ______。", "answer": "略" }',
     "```",
     "",
   ].join("\n"))
@@ -141,28 +129,23 @@ test("multi / fill 题型在围栏里同样归一", () => {
   // 放映抢答链目前只吃单选（TEACHING-SPEC §八 M2a），multi 的 answer 由
   // 平台发题链从 scan() 取；这里只锁题面正常渲染、不炸管线。
   assert.ok(html.includes("选出偶数"))
+  assert.ok(html.includes("写出结论"), "fill 题面进产物")
+  assert.ok(!html.includes("data-md2s-quiz=\"qfill1\""), "fill 无选项列表，不成卡")
 })
 
-test("缺 id 的题（双轨）由 scan 内容寻址赋 id，DOM 与 scan 同源（ADR-26）", () => {
+test("缺 id 的题由 scan 内容寻址赋 id，DOM 与 scan 同源（ADR-26）", () => {
   const md = [
-    "<!--quiz answer=B limit=20-->",
-    "没有 id 的注释题",
+    "```quiz-single",
+    '{ "stem": "没有 id 的第一题", "options": ["甲", "乙"], "answer": "B", "limit": 20 }',
+    "```",
     "",
-    "- 甲",
-    "- 乙",
-    "",
-    "```quiz answer=A",
-    "没有 id 的围栏题",
-    "",
-    "- 一",
-    "- 二",
+    "```quiz-single",
+    '{ "stem": "没有 id 的第二题", "options": ["一", "二"], "answer": "A" }',
     "```",
     "",
   ].join("\n")
-  const { scan } = require("../../core/teaching-fences")
   const scanned = scan(md).quizzes
-  const doc = domOf(renderMarkdown(md))
-  const quizzes = readQuizzes(doc)
+  const quizzes = readQuizzes(domOf(renderMarkdown(md)))
   assert.deepEqual(
     quizzes.map(q => q.qid),
     scanned.map(q => q.id),
@@ -174,22 +157,33 @@ test("缺 id 的题（双轨）由 scan 内容寻址赋 id，DOM 与 scan 同源
   assert.equal(quizzes[0].limitSec, 20, "limit 元数据随 scan 透传")
 })
 
-test("围栏体内嵌的 quiz 标记不再是题（与 scan 同口径，防预览/判分漂移）", () => {
+test("代码块里内嵌的题面围栏示例不是题（与 scan 同口径，防预览/判分漂移）", () => {
   const md = [
-    "```quiz id=outer answer=A",
-    "外围栏题干",
-    "",
-    "- 一",
-    "- 二",
-    "",
-    "内嵌示例：<!--quiz answer=B--> 不是题",
-    "",
-    "- 甲",
-    "- 乙",
+    "```java",
+    "// 讲义里贴的语法示例，不是题目",
+    "// ```quiz-single",
+    '// { "stem": "示例题", "options": ["甲", "乙"], "answer": "A" }',
+    "// ```",
     "```",
+    "",
   ].join("\n")
-  const { scan } = require("../../core/teaching-fences")
-  assert.equal(scan(md).quizzes.length, 1, "scan 只认围栏题本身")
+  assert.equal(scan(md).quizzes.length, 0, "scan 不认代码块里的围栏")
   const quizzes = readQuizzes(domOf(renderMarkdown(md)))
-  assert.deepEqual(quizzes.map(q => q.qid), ["outer"], "渲染侧同样只出 outer 一题")
+  assert.deepEqual(quizzes, [], "渲染侧同样零题")
+})
+
+test("旧双轨退役（2026-11-30）：```quiz 与 <!--quiz--> 不产题，按代码块/注释渲染", () => {
+  const md = [
+    "```quiz",
+    '{ "stem": "旧围栏写法", "options": ["甲", "乙"], "answer": 0 }',
+    "```",
+    "",
+    "<!--quiz id=c1 answer=A-->",
+    "旧注释题。",
+  ].join("\n")
+  assert.deepEqual(scan(md).quizzes, [], "旧载体不再产题")
+  assert.deepEqual(scan(md).problems.map(p => p.code), ["QUIZ_LEGACY_CARRIER", "QUIZ_LEGACY_CARRIER"])
+  const html = renderMarkdown(md)
+  assert.ok(html.includes("<pre"), "旧围栏按代码块渲染")
+  assert.ok(!html.includes("data-md2s-quiz"), "不挂题目卡属性")
 })
