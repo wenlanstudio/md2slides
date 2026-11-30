@@ -27,7 +27,11 @@
  *   8 （marktext 专用：徽标形态，md2slides 无此项）
  *   9 begin 后没有 split          → 至少 2 栏才成组，不展开，warning
  *
- * 代码围栏内的标记是字面文本，天然安全（围栏跳过）。
+ * 代码围栏内的标记是字面文本，天然安全（围栏跳过；围栏跟踪与真实 Markdown
+ * 同规则——闭合线必须与开栏同字符、数量不少于开栏、且除空白外无他物，带
+ * info string 的 ``` 行是内容不是闭合线。朴素翻转会在 fence 套 fence 的
+ * 文档上错位一拍，把后半篇的标记全吞掉且零诊断：2026-11-30 第7章
+ * ```mat 套 ```python demo 签名块实测）。
  *
  * 输出结构不变：两个 python-mini 主题与 `export/pptx/ir.js` 都认 `.cols` / `.col`。
  * 栏宽：等宽栏靠主题 `.col` 默认的 `flex: 1 1 0`（零 CSS）；不等比栏内联
@@ -38,7 +42,24 @@
 const MAX_COLUMNS = 3
 const RATIO_TOTAL = 100
 
-const RE_FENCE = /^[ \t]*(?:```|~~~)/
+/** 开栏线：≤3 空格缩进 + 同字符 3 连及以上（CommonMark：4 空格起是缩进代码
+ *  块不是围栏；反引号围栏的 info string 不许再含反引号，含了就不是围栏）。 */
+const RE_FENCE_OPEN = /^ {0,3}(`{3,}|~{3,})[ \t]*(.*)$/
+
+const openFenceOf = line => {
+  const m = RE_FENCE_OPEN.exec(line)
+  if (!m) return null
+  if (m[1][0] === "`" && m[2].includes("`")) return null
+  return { char: m[1][0], len: m[1].length }
+}
+
+/** 闭合线：与开栏同字符、数量不少于开栏、除空白外无他物——` ```py ` 这类
+ *  带 info string 的行不是闭合线，只是围栏内容。 */
+const closesFence = (line, fence) => {
+  const m = /^ {0,3}([`~]+)[ \t]*$/.exec(line)
+  return !!m && m[1][0] === fence.char && m[1].length >= fence.len
+}
+
 const RE_BEGIN = /^<!--\s*begin(?:\s+([^>]*?))?\s*-->$/i
 const RE_SPLIT = /^<!--\s*split\s*-->$/i
 const RE_END = /^<!--\s*end\s*-->$/i
@@ -79,17 +100,21 @@ const expandColumns = text => {
   const diagnostics = []
   const groups = []
   let open = null
-  let inFence = false
+  let fence = null
 
   for (let i = 0; i < lines.length; i++) {
     const line = lines[i]
     const trimmed = line.trim()
 
-    if (RE_FENCE.test(line)) {
-      inFence = !inFence
+    if (fence) {
+      if (closesFence(line, fence)) fence = null
       continue
     }
-    if (inFence) continue
+    const opened = openFenceOf(line)
+    if (opened) {
+      fence = opened
+      continue
+    }
 
     if (RE_TOP_LINE.test(line)) {
       const begin = RE_BEGIN.exec(trimmed)
