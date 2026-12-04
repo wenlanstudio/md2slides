@@ -2,7 +2,7 @@
 
 > 依据源码逐项核实（2026-11-04）：`core/parse/frontMatter.js`（解析与 `deckMeta`）、
 > `core/compose.js`（消费点）。键有增删先改代码，再同步本文件。
-> 跨引擎总册（fence 标注 / 壳配置 / 优先级总表）：`../../AUTHORING-SPEC.md`（生态根目录）。
+> 跨引擎总册（fence 标注 / 壳配置 / 优先级总表）：`../wenlan/samples/AUTHORING-SPEC.md`。
 
 ## 0. 解析规则（frontMatter.js，唯一实现）
 
@@ -49,7 +49,7 @@
 
 - 抢答题：正文里 `<!--quiz {"answer":"B","limit":30}-->` 标记，见 `core/quiz/parse.js` 与 USAGE §3.7。
 - 分栏：正文里 `<!-- begin/split/end -->` 注释。
-- 块级标注（mdcode2run 的 `demo` / `file=` 等）：fence info-string，见生态根目录 AUTHORING-SPEC §二。
+- 块级标注（mdcode2run 的 `demo` / `file=` 等）：fence info-string，见跨引擎总册 §二（`../wenlan/samples/AUTHORING-SPEC.md`）。
 
 ## 4. 优先级
 
