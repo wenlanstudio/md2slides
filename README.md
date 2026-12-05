@@ -1,5 +1,7 @@
 # MD2Slides
 
+> **⚠️ 本仓已冻结（2026-12-04）**：md2slides 已以 git-subtree 并入 [wenlan](https://github.com/wenlanstudio/wenlan) monorepo（`packages/md2slides`，历史完整保留）。**此处不再开发**——问题与提交请到 wenlan 仓。
+
 [![CI](https://github.com/wenlanstudio/md2slides/actions/workflows/ci.yml/badge.svg)](https://github.com/wenlanstudio/md2slides/actions/workflows/ci.yml)
 [![Pages](https://github.com/wenlanstudio/md2slides/actions/workflows/pages.yml/badge.svg)](https://wenlanstudio.github.io/md2slides/)
 [![License: MIT](https://img.shields.io/badge/License-MIT-yellow.svg)](LICENSE)
